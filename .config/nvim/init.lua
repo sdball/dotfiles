@@ -151,6 +151,7 @@ require("lazy").setup({
 
     -- LSP Plugins
     require 'plugins.lazydev',
+    require 'plugins.blink-cmp',
     require 'plugins.nvim-lspconfig',
 
     -- others
