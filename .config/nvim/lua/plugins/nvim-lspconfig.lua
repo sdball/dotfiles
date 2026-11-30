@@ -184,6 +184,25 @@ return {
     --  So, we create new capabilities with blink.cmp, and then broadcast that to the servers.
     local capabilities = require('blink.cmp').get_lsp_capabilities()
 
+    -- Elixir: Expert (the official Elixir language server), installed with Homebrew
+    -- rather than Mason so it tracks `brew upgrade`.
+    vim.lsp.config('expert', {
+      cmd = { 'expert', '--stdio' },
+      filetypes = { 'elixir', 'eelixir', 'heex' },
+      root_markers = { 'mix.exs', '.git' },
+      capabilities = capabilities,
+    })
+    vim.lsp.enable 'expert'
+
+    -- Run `mix format` (via Expert) on save for Elixir files.
+    vim.api.nvim_create_autocmd('BufWritePre', {
+      group = vim.api.nvim_create_augroup('elixir-format-on-save', { clear = true }),
+      pattern = { '*.ex', '*.exs', '*.heex' },
+      callback = function(event)
+        vim.lsp.buf.format { bufnr = event.buf, name = 'expert', timeout_ms = 3000 }
+      end,
+    })
+
     -- Enable the following language servers
     --  Feel free to add/remove any LSPs that you want here. They will automatically be installed.
     --

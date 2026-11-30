@@ -77,6 +77,12 @@ end, { desc = 'Print the git blame for the current line' })
 -- 'updatetime' and when going to insert mode
 vim.cmd('packadd! nohlsearch')
 
+-- Livebook notebooks are markdown with fenced Elixir code
+vim.filetype.add({ extension = { livemd = 'markdown' } })
+
+-- mix test / AoC runner keymaps (<leader>t…, <leader>a)
+require('custom.mix').setup()
+
 
 -- Bootstrap lazy.nvim
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
