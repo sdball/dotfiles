@@ -6,6 +6,7 @@
 --   <leader>ta  test all
 --   <leader>ti  test file including real-input tests (`--include input`)
 --   <leader>ts  solve: `mix aoc.solve YEAR DAY` for an Advent of Code day
+--   <leader>tq  close the results split (or press q inside it)
 --   <leader>a   alternate between lib/foo.ex and test/foo_test.exs
 
 local M = {}
@@ -55,12 +56,20 @@ local function run(cmd, dir)
   vim.cmd 'enew'
   state.buf = vim.api.nvim_get_current_buf()
   vim.fn.jobstart(cmd, { term = true, cwd = dir })
+  vim.keymap.set('n', 'q', function() M.close() end, { buffer = state.buf, desc = 'Close test results' })
   vim.cmd 'normal! G'
   if old and old ~= state.buf and vim.api.nvim_buf_is_valid(old) then
     vim.api.nvim_buf_delete(old, { force = true })
   end
 
   vim.api.nvim_set_current_win(origin)
+end
+
+function M.close()
+  if state.win and vim.api.nvim_win_is_valid(state.win) then
+    pcall(vim.api.nvim_win_close, state.win, true) -- fails only if it is the last window
+  end
+  state.win = nil
 end
 
 local function with_file(fn)
@@ -133,6 +142,7 @@ function M.setup()
   map('<leader>ta', M.all, '[T]est [A]ll')
   map('<leader>ti', M.input, '[T]est file with real [I]nput')
   map('<leader>ts', M.solve, '[T]est: [S]olve AoC day')
+  map('<leader>tq', M.close, '[T]est results: [Q]uit')
   map('<leader>a', M.alternate, '[A]lternate lib/test file')
 end
 
