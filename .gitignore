@@ -246,6 +246,7 @@
 /.conan/
 /.config/direnv/allow
 /.pylint.d/
+/.config/aoc/
 /.config/asciinema/install-id
 /.config/base16-shell/
 /.config/configstore/nodemon.json
