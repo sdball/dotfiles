@@ -1,17 +1,22 @@
 -- Run mix tests from Elixir buffers in one reusable terminal split.
 --
---   <leader>tn  test nearest (the test under the cursor)
+--   <leader>tn  test nearest: the test under the cursor; from a lib/ file, the
+--               last test picked this way in its test file (else the whole file)
 --   <leader>tf  test file (from a lib/ file, runs its matching test file)
 --   <leader>tl  test last (re-run whatever ran last, from anywhere)
 --   <leader>ta  test all
 --   <leader>ti  test file including real-input tests (`--include input`)
 --   <leader>ts  solve: `mix aoc.solve YEAR DAY` for an Advent of Code day
+--   <leader>to  open the output in a large float, from the top (where dbg/IO.inspect
+--               output lands); q closes it
 --   <leader>tq  close the results split (or press q inside it)
+--
+-- When a run finishes, a notification shows its summary line (or AoC answers).
 --   <leader>a   alternate between lib/foo.ex and test/foo_test.exs
 
 local M = {}
 
-local state = { buf = nil, win = nil, last = nil }
+local state = { buf = nil, win = nil, last = nil, nearest = {} }
 
 local function root()
   return vim.fs.root(0, 'mix.exs')
@@ -40,6 +45,26 @@ local function test_file(rel)
   return alternate(rel)
 end
 
+-- The line worth showing when a run ends: ExUnit's "N tests, M failures"
+-- summary, or `mix aoc.solve`'s answers.
+local function summarize(buf, code)
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local answers = {}
+  for i = #lines, 1, -1 do
+    local line = vim.trim(lines[i])
+    if line:match '%d+ tests?, %d+ failures?' then
+      return line
+    end
+    if line:match '^part %d: ' then
+      table.insert(answers, 1, line)
+    end
+  end
+  if #answers > 0 then
+    return table.concat(answers, '  ·  ')
+  end
+  return 'exited with status ' .. code
+end
+
 local function run(cmd, dir)
   state.last = { cmd = cmd, dir = dir }
   vim.cmd 'silent! wall'
@@ -54,15 +79,53 @@ local function run(cmd, dir)
 
   local old = state.buf
   vim.cmd 'enew'
-  state.buf = vim.api.nvim_get_current_buf()
-  vim.fn.jobstart(cmd, { term = true, cwd = dir })
-  vim.keymap.set('n', 'q', function() M.close() end, { buffer = state.buf, desc = 'Close test results' })
+  local buf = vim.api.nvim_get_current_buf()
+  state.buf = buf
+  vim.fn.jobstart(cmd, {
+    term = true,
+    cwd = dir,
+    on_exit = function(_, code)
+      vim.schedule(function()
+        if vim.api.nvim_buf_is_valid(buf) then
+          local icon = code == 0 and '✓ ' or '✗ '
+          vim.notify(icon .. summarize(buf, code), code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR, { title = cmd })
+        end
+      end)
+    end,
+  })
+  vim.keymap.set('n', 'q', function()
+    if vim.api.nvim_get_current_win() == state.win then
+      M.close()
+    else
+      vim.api.nvim_win_close(0, true)
+    end
+  end, { buffer = buf, desc = 'Close test results' })
   vim.cmd 'normal! G'
-  if old and old ~= state.buf and vim.api.nvim_buf_is_valid(old) then
+  if old and old ~= buf and vim.api.nvim_buf_is_valid(old) then
     vim.api.nvim_buf_delete(old, { force = true })
   end
 
   vim.api.nvim_set_current_win(origin)
+end
+
+-- Show the latest output in a large float, from the top.
+function M.open()
+  if not (state.buf and vim.api.nvim_buf_is_valid(state.buf)) then
+    return vim.notify('nothing has run yet', vim.log.levels.WARN)
+  end
+  local width = math.floor(vim.o.columns * 0.9)
+  local height = math.floor(vim.o.lines * 0.85)
+  vim.api.nvim_open_win(state.buf, true, {
+    relative = 'editor',
+    width = width,
+    height = height,
+    row = math.floor((vim.o.lines - height) / 2) - 1,
+    col = math.floor((vim.o.columns - width) / 2),
+    border = 'rounded',
+    title = ' ' .. (state.last and state.last.cmd or 'output') .. '  (q to close) ',
+    title_pos = 'center',
+  })
+  vim.cmd 'normal! gg'
 end
 
 function M.close()
@@ -83,10 +146,20 @@ local function with_file(fn)
 end
 
 M.nearest = with_file(function(dir, rel)
-  if not rel:match '_test%.exs$' then
-    return vim.notify('not a test file; try <leader>tf', vim.log.levels.WARN)
+  if rel:match '_test%.exs$' then
+    local cmd = 'mix test ' .. rel .. ':' .. vim.fn.line '.'
+    state.nearest[rel] = cmd
+    return run(cmd, dir)
   end
-  run('mix test ' .. rel .. ':' .. vim.fn.line '.', dir)
+  local file = test_file(rel)
+  if not file then
+    return vim.notify('no test file for ' .. rel, vim.log.levels.WARN)
+  end
+  if state.nearest[file] then
+    return run(state.nearest[file], dir)
+  end
+  vim.notify('no test picked yet: running ' .. file .. ' (use <leader>tn on a test there to narrow)', vim.log.levels.INFO)
+  run('mix test ' .. file, dir)
 end)
 
 M.file = with_file(function(dir, rel)
@@ -142,6 +215,7 @@ function M.setup()
   map('<leader>ta', M.all, '[T]est [A]ll')
   map('<leader>ti', M.input, '[T]est file with real [I]nput')
   map('<leader>ts', M.solve, '[T]est: [S]olve AoC day')
+  map('<leader>to', M.open, '[T]est [O]utput (float)')
   map('<leader>tq', M.close, '[T]est results: [Q]uit')
   map('<leader>a', M.alternate, '[A]lternate lib/test file')
 end
