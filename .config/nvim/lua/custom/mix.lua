@@ -1,4 +1,4 @@
--- Run mix tests from Elixir buffers in one reusable terminal split.
+-- Run mix tests from Elixir buffers in a terminal whose output opens in a float.
 --
 --   <leader>tn  test nearest: the test under the cursor; from a lib/ file, the
 --               last test picked this way in its test file (else the whole file)
@@ -8,8 +8,8 @@
 --   <leader>ti  test file including real-input tests (`--include input`)
 --   <leader>ts  solve: `mix aoc.solve YEAR DAY` for an Advent of Code day
 --   <leader>to  open the output in a large float, from the top (where dbg/IO.inspect
---               output lands); q closes it
---   <leader>tq  close the results split (or press q inside it)
+--               output lands); q closes it. Every run opens it when it finishes.
+--   <leader>tq  close the output float (or press q inside it)
 --
 -- When a run finishes, a notification shows its summary line (or AoC answers).
 --   <leader>a   alternate between lib/foo.ex and test/foo_test.exs
@@ -65,57 +65,11 @@ local function summarize(buf, code)
   return 'exited with status ' .. code
 end
 
-local function run(cmd, dir)
-  state.last = { cmd = cmd, dir = dir }
-  vim.cmd 'silent! wall'
-
-  local origin = vim.api.nvim_get_current_win()
-  if state.win and vim.api.nvim_win_is_valid(state.win) then
-    vim.api.nvim_set_current_win(state.win)
-  else
-    vim.cmd 'botright 15split'
-    state.win = vim.api.nvim_get_current_win()
-  end
-
-  local old = state.buf
-  vim.cmd 'enew'
-  local buf = vim.api.nvim_get_current_buf()
-  state.buf = buf
-  vim.fn.jobstart(cmd, {
-    term = true,
-    cwd = dir,
-    on_exit = function(_, code)
-      vim.schedule(function()
-        if vim.api.nvim_buf_is_valid(buf) then
-          local icon = code == 0 and '✓ ' or '✗ '
-          vim.notify(icon .. summarize(buf, code), code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR, { title = cmd })
-        end
-      end)
-    end,
-  })
-  vim.keymap.set('n', 'q', function()
-    if vim.api.nvim_get_current_win() == state.win then
-      M.close()
-    else
-      vim.api.nvim_win_close(0, true)
-    end
-  end, { buffer = buf, desc = 'Close test results' })
-  vim.cmd 'normal! G'
-  if old and old ~= buf and vim.api.nvim_buf_is_valid(old) then
-    vim.api.nvim_buf_delete(old, { force = true })
-  end
-
-  vim.api.nvim_set_current_win(origin)
-end
-
--- Show the latest output in a large float, from the top.
-function M.open()
-  if not (state.buf and vim.api.nvim_buf_is_valid(state.buf)) then
-    return vim.notify('nothing has run yet', vim.log.levels.WARN)
-  end
+-- The float that shows a run's output: large, centered, titled with the command.
+local function float_config()
   local width = math.floor(vim.o.columns * 0.9)
   local height = math.floor(vim.o.lines * 0.85)
-  vim.api.nvim_open_win(state.buf, true, {
+  return {
     relative = 'editor',
     width = width,
     height = height,
@@ -124,13 +78,65 @@ function M.open()
     border = 'rounded',
     title = ' ' .. (state.last and state.last.cmd or 'output') .. '  (q to close) ',
     title_pos = 'center',
+    hide = false,
+  }
+end
+
+-- Each run gets a fresh terminal in a hidden float (so the terminal is the
+-- float's size); M.open shows it when the run finishes. The buffer outlives
+-- the float, so <leader>to can bring it back until the next run replaces it.
+local function run(cmd, dir)
+  state.last = { cmd = cmd, dir = dir }
+  vim.cmd 'silent! wall'
+
+  local origin = vim.api.nvim_get_current_win()
+  local old = state.buf
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = 'hide'
+  state.buf = buf
+
+  local config = float_config()
+  config.hide = true
+  state.win = vim.api.nvim_open_win(buf, true, config)
+  vim.fn.jobstart(cmd, {
+    term = true,
+    cwd = dir,
+    on_exit = function(_, code)
+      vim.schedule(function()
+        -- An invalid buffer means a newer run replaced this one.
+        if vim.api.nvim_buf_is_valid(buf) then
+          local icon = code == 0 and '✓ ' or '✗ '
+          vim.notify(icon .. summarize(buf, code), code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR, { title = cmd })
+          M.open()
+        end
+      end)
+    end,
   })
+  vim.keymap.set('n', 'q', M.close, { buffer = buf, desc = 'Close test results' })
+  vim.api.nvim_set_current_win(origin)
+
+  if old and old ~= buf and vim.api.nvim_buf_is_valid(old) then
+    vim.api.nvim_buf_delete(old, { force = true })
+  end
+end
+
+-- Show the latest output in the float, from the top.
+function M.open()
+  if not (state.buf and vim.api.nvim_buf_is_valid(state.buf)) then
+    return vim.notify('nothing has run yet', vim.log.levels.WARN)
+  end
+  if state.win and vim.api.nvim_win_is_valid(state.win) then
+    vim.api.nvim_win_set_config(state.win, float_config()) -- unhides it, sized to the editor now
+    vim.api.nvim_set_current_win(state.win)
+  else
+    state.win = vim.api.nvim_open_win(state.buf, true, float_config())
+  end
   vim.cmd 'normal! gg'
 end
 
 function M.close()
   if state.win and vim.api.nvim_win_is_valid(state.win) then
-    pcall(vim.api.nvim_win_close, state.win, true) -- fails only if it is the last window
+    vim.api.nvim_win_close(state.win, true)
   end
   state.win = nil
 end
@@ -216,7 +222,7 @@ function M.setup()
   map('<leader>ti', M.input, '[T]est file with real [I]nput')
   map('<leader>ts', M.solve, '[T]est: [S]olve AoC day')
   map('<leader>to', M.open, '[T]est [O]utput (float)')
-  map('<leader>tq', M.close, '[T]est results: [Q]uit')
+  map('<leader>tq', M.close, '[T]est output: [Q]uit')
   map('<leader>a', M.alternate, '[A]lternate lib/test file')
 end
 
